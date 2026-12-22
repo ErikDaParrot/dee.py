@@ -106,3 +106,34 @@ for pieceType, table in enumerate(PST):
       square = 20 + row * 10 + (col + 1)
       WHITE_PST[pieceType][square] = table[row * 8 + col]
       BLACK_PST[pieceType][square] = table[(7 - row) * 8 + col]
+
+TT_FILE = "transposition.txt"
+
+def saveTT(trans_table=TRANS_TABLE, filepath=TT_FILE, max_entries=500_000):
+  with open(filepath, "w", encoding="utf-8") as f:
+    for count, (key, entry) in enumerate(trans_table.items()):
+      if count >= max_entries:
+        break
+      depth, score, flag, best_move = entry
+      m_from, m_to = best_move if best_move is not None else (-1, -1)
+      f.write(f"{key}|{depth}|{score}|{flag}|{m_from}|{m_to}\n")
+
+
+def loadTT(trans_table=TRANS_TABLE, filepath=TT_FILE):
+  try:
+    with open(filepath, "r", encoding="utf-8") as f:
+      for line in f:
+        parts = line.strip().split("|")
+        if len(parts) != 6:
+          continue
+        key = int(parts[0])
+        depth = int(parts[1])
+        score = float(parts[2]) if "." in parts[2] or "e" in parts[2].lower() else int(parts[2])
+        flag = parts[3]
+        m_from, m_to = int(parts[4]), int(parts[5])
+        best_move = None if (m_from < 0 and m_to < 0) else (m_from, m_to)
+        trans_table[key] = (depth, score, flag, best_move)
+  except FileNotFoundError:
+    pass
+
+loadTT()

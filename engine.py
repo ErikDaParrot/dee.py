@@ -451,22 +451,15 @@ def demo():
 
 def benchmark(board, castlingRights, enPassant, turn=True):
   t0 = time.perf_counter()
-  move = findBestMove(5, board[:], castlingRights[:], enPassant, turn)
+  move = findBestMove(6, board[:], castlingRights[:], enPassant, turn)
   dt = (time.perf_counter() - t0) * 1000
   move_str = (
     f"{algebraic(move[0])}{algebraic(move[1])}" if move else "None"
   )
   print(f"move={move} ({move_str}) | time={dt:.2f} ms")
+  saveTT()
 
-# benchmark(chessboard, castlingRights, enPassant)
-# demoBoard = [7, 7, 7, 7, 7, 7, 7, 7, 7, 7, 7, 7, 7, 7, 7, 7, 7, 7, 7, 7, 7, 0, 0, 0, -6, 0, 0, 0, 0, 7, 7, 0, -1, -1, 0, 0, 0, -1, -1, 7, 7, -1, 0, -2, 0, 3, 1, 0, 0, 7, 7, 0, 0, 0, 0, -1, 0, 0, 0, 7, 7, 0, 1, 0, 0, -4, 0, 0, 0, 7, 7, 0, 1, 6, 0, 0, 0, 0, 0, 7, 7, 0, 0, 0, 0, 0, 0, 0, 0, 7, 7, 0, 0, 0, 0, 0, 0, 0, 0, 7, 7, 7, 7, 7, 7, 7, 7, 7, 7, 7, 7, 7, 7, 7, 7, 7, 7, 7, 7, 7] 
-# print(moveGen(24, demoBoard, [0, 0, 1, 1], 0))
-# demoBoard = [7, 7, 7, 7, 7, 7, 7, 7, 7, 7, 7, 7, 7, 7, 7, 7, 7, 7, 7, 7, 7, 0, 0, 0, -6, 0, 0, 0, 0, 7, 7, 0, -1, -1, 0, 0, 0, 1, -1, 7, 7, -1, 0, -2, 0, 3, 0, 0, 0, 7, 7, 0, 0, 0, 0, -1, 0, 0, 0, 7, 7, 0, -4, 0, 0, 0, 0, 0, 0, 7, 7, 0, 1, 6, 0, 0, 0, 0, 0, 7, 7, 0, 0, 0, 0, 0, 0, 0, 0, 7, 7, 0, 0, 0, 0, 0, 0, 0, 0, 7, 7, 7, 7, 7, 7, 7, 7, 7, 7, 7, 7, 7, 7, 7, 7, 7, 7, 7, 7, 7]
-# printBoard(demoBoard)
-# all = allMoves()
-# print()
-# print(isAttacked(23, demoBoard, 1))
+
 demo()
-# printBoard(highlightMove([32] + moveGen(32, chessboard, castlingRights, 0), chessboard))
 "b1c3 d7d5 g1f3 g8f6 b2b3 d5d4 c3b5 a7a6 b5a3 b8c6 c2c3 d4c3 d2c3 d8d1 e1d1 c8f5 c1d2 e7e5 a3c4 f6e4 d1e1 f7f6 c4e3 f5e6 g2g3 e8c8 c3c4 e4d2 f3d2 f8b4 a1d1 d8d2 d1d2 h8d8 e3d5 e6d5 c4d5 d8d5 e2e4 d5d2 f1h3 c8d8 a2a3 d2b2 a3b4 b2b1 e1d2 b1h1 d2c3 h1h2 h3e6 h2f2 g3g4 f2f4 g4g5"
 "b1c3 d7d5 g1f3 d5d4 c3e4 g8f6 d2d3 c7c5 c2c3 d4c3"
