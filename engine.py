@@ -1,4 +1,5 @@
 import time
+from constants import *
 
 chessboard = [
   7, 7, 7, 7, 7, 7, 7, 7, 7, 7,
@@ -14,31 +15,6 @@ chessboard = [
   7, 7, 7, 7, 7, 7, 7, 7, 7, 7,
   7, 7, 7, 7, 7, 7, 7, 7, 7, 7,
 ]
-
-IN_BOARD = lambda x: 21 <= x <= 98 and 1 <= (x % 10) <= 8
-
-KNIGHT_MOVES = [
-  [square + offset for offset in (-21, -19, -12, -8, 8, 12, 19, 21) if IN_BOARD(square + offset)] * IN_BOARD(square)
-  for square in range(21, 99)
-]
-
-KING_MOVES = [
-  [square + offset for offset in (-11, -10, -9, -1, 1, 9, 10, 11) if IN_BOARD(square + offset)] * IN_BOARD(square)
-  for square in range(21, 99)
-]
-
-WEIGHTS = (0, 100, 320, 330, 500, 900, 0, 0)
-
-LEGAL_SQUARES = (
-  21, 22, 23, 24, 25, 26, 27, 28,
-  31, 32, 33, 34, 35, 36, 37, 38,
-  41, 42, 43, 44, 45, 46, 47, 48,
-  51, 52, 53, 54, 55, 56, 57, 58,
-  61, 62, 63, 64, 65, 66, 67, 68,
-  71, 72, 73, 74, 75, 76, 77, 78,
-  81, 82, 83, 84, 85, 86, 87, 88,
-  91, 92, 93, 94, 95, 96, 97, 98,
-)
 
 castlingRights = [True, True, True, True] # black QS, black KS, white QS, white KS
 enPassant = 0 # what square can en-passant capture
@@ -73,10 +49,11 @@ def moveGen(square, board, castlingRights, enPassant, kingLocation = None, inChe
       if board[dest] * dir <= 0:
         moveAppend(dest)
   elif pieceType == 6:
+    board[square] = 0
     for dest in KING_MOVES[square - 21]:
-      if board[dest] * dir <= 0 and not isAttacked(dest, board, -dir):
+      if board[dest] * dir <= 0 and not isAttacked(dest, board, oppDir):
         moveAppend(dest)
-    
+    board[square] = 6 * dir
     # castling
     if not inCheck:
       CRSide = 2 * (piece > 0)
@@ -103,7 +80,7 @@ def moveGen(square, board, castlingRights, enPassant, kingLocation = None, inChe
 
   # filter legal moves
   if not moves: return []
-  
+
   canEP = pinned = False
   if not inCheck:
     canEP = pieceType == 1 and abs(enPassant - square) == 1
@@ -166,6 +143,11 @@ def allMoves(turn, board, castlingRights, enPassant):
   moves = []
   moveAppend = moves.append
   dir = 2 * turn - 1
+  if 6 * dir not in board:
+    print("Missing king:", 6 * dir, "turn:", turn, "dir:", dir)
+    printBoard(board)
+    print(board)
+    raise ValueError(f"King {6 * dir} missing from board")
   kingLocation = board.index(6 * dir)
   inCheck = isAttacked(kingLocation, board, -dir)
   for square in LEGAL_SQUARES:
@@ -219,23 +201,63 @@ def undoMove(squareFrom, squareTo, capture, board):
 
 def evaluate(board, dir):
   score = 0
-  for p in board[21:99]:
-    if 0 < p < 7:
-      score += WEIGHTS[p]
-    elif -7 < p < 0:
-      score -= WEIGHTS[-p]
+  for square in LEGAL_SQUARES:
+    piece = board[square]
+    if 0 < piece < 7:
+      score += WEIGHTS[piece] + WHITE_PST[piece][square]
+    elif -7 < piece < 0:
+      piece = -piece
+      score -= WEIGHTS[piece] + BLACK_PST[piece][square]
   return score * dir
+
+def computeHash(board, turn, castlingRights, enPassant):
+  hash = 0
+  for square in LEGAL_SQUARES:
+    piece = board[square]
+    if 0 < abs(piece) < 7:
+      hash ^= Z_PIECES[square][piece + 6]
+  if turn:
+    hash ^= Z_SIDE
+  for i in range(4):
+    if castlingRights[i]:
+      hash ^= Z_CASTLING[i]
+  if enPassant:
+    hash ^= Z_EP[enPassant]
+  return hash
 
 def findBestMove(depth, board, castlingRights, enPassant, turn, alpha = -1e9, beta = 1e9, root = True):
   dir = 2 * turn - 1
-  if depth == 0: return evaluate(board, dir)
+  if depth == 0: return quiescence(board, castlingRights, enPassant, turn, alpha, beta, 4)
+
+  origAlpha = alpha
+  transKey = computeHash(board, turn, castlingRights, enPassant)
+  transEntry = TRANS_TABLE.get(transKey)
+  transMove = None
+
+  if transEntry is not None:
+    transDepth, transScore, transFlag, transMove = transEntry
+    if not root and transDepth >= depth:
+      if transFlag == "E":
+        return transScore
+      if transFlag == "L" and transScore > alpha:
+        alpha = transScore
+      elif transFlag == "U" and transScore < beta:
+        beta = transScore
+      if alpha >= beta:
+        return transScore
 
   best = -10**9
   bestMove = None
-  hasMove = False
   oppTurn = not turn
   lowerDepth = depth - 1
+  printBoard(board)
+  print(depth)
   allMove = allMoves(turn, board, castlingRights, enPassant)
+
+  if transMove in allMove:
+    allMove.remove(transMove)
+    allMove.insert(0, transMove)
+  
   for squareFrom, squareTo in allMove:
     piece = board[squareFrom] * dir
     capture = board[squareTo]
@@ -257,6 +279,7 @@ def findBestMove(depth, board, castlingRights, enPassant, turn, alpha = -1e9, be
     movePiece(squareFrom, squareTo, board)
     if piece == 1 and abs(squareFrom - squareTo) == 20:
       newEP = squareTo
+    # printBoard(board)
     value = -findBestMove(lowerDepth, board, newCR, newEP, oppTurn, -beta, -alpha, False)
     undoMove(squareFrom, squareTo, capture, board)
     
@@ -265,7 +288,81 @@ def findBestMove(depth, board, castlingRights, enPassant, turn, alpha = -1e9, be
     if not root and alpha >= beta: return best
 
   if not allMove: return (-100000 - depth) * isAttacked(board.index(6 * dir), board, -dir)
+
+  if len(TRANS_TABLE) >= 200_000:
+    TRANS_TABLE.clear()
+
+  if best <= origAlpha: flag = "U"
+  elif best >= beta: flag = "L"
+  else: flag = "E"
+  TRANS_TABLE[transKey] = (depth, best, flag, bestMove)
+  
   return bestMove if root else best
+
+def quiescence(board, castlingRights, enPassant, turn, alpha, beta, depth=6):
+  dir = 2 * turn - 1
+  oppDir = -dir
+  standPat = evaluate(board, dir)
+
+  if depth <= 0:
+    return standPat
+  if standPat >= beta:
+    return beta
+  if standPat > alpha:
+    alpha = standPat
+
+  # if 6 * dir not in board:
+  #   print("Missing king:", 6 * dir, "turn:", turn, "dir:", dir)
+  #   printBoard(board)
+  #   print(board)
+  #   raise ValueError(f"King {6 * dir} missing from board")
+  kingLocation = board.index(6 * dir)
+  inCheck = isAttacked(kingLocation, board, oppDir)
+  weights = WEIGHTS
+  captures = []
+  appendCapture = captures.append
+
+  for square in LEGAL_SQUARES:
+    piece = board[square]
+    pieceType = piece * dir
+    if 0 < pieceType < 7:
+      attackerVal = weights[pieceType]
+      for dest in moveGen(square, board, castlingRights, enPassant, kingLocation, inCheck):
+        if dest < 6:
+          targetSq = square - 10 * dir
+          capType = -board[targetSq] * dir
+          capVal = weights[capType] if capType > 0 else 0
+          score = 8000 + capVal * 1000 + (weights[dest] - weights[1])
+          appendCapture((score, (square, dest)))
+        else:
+          capType = -board[dest] * dir
+          if capType > 0:
+            score = 5000 + weights[capType] * 1000 - attackerVal
+            appendCapture((score, (square, dest)))
+          elif capType == 0 and pieceType == 1 and abs(square - dest) in (9, 11):
+            score = 5000 + weights[1] * 1000 - attackerVal
+            appendCapture((score, (square, dest)))
+
+  captures.sort(key=lambda x: x[0], reverse=True)
+  oppTurn = not turn
+
+  for _, (squareFrom, squareTo) in captures:
+    piece = board[squareFrom] * dir
+    capture = board[squareTo]
+    newEP = 0
+
+    movePiece(squareFrom, squareTo, board)
+    if piece == 1 and abs(squareFrom - squareTo) == 20:
+      newEP = squareTo
+    score = -quiescence(board, castlingRights, newEP, oppTurn, -beta, -alpha, depth - 1)
+    undoMove(squareFrom, squareTo, capture, board)
+
+    if score >= beta:
+      return beta
+    if score > alpha:
+      alpha = score
+
+  return alpha
 
 def printBoard(board):
   board = ['-PNBRQK~@kqrbnp'[piece] for piece in board]
@@ -282,9 +379,10 @@ def algebraic(square):
 
 def demo():
   global castlingRights, chessboard, enPassant
-  print(isAttacked(algebraic('C3'), chessboard, 1))
+  # print(isAttacked(algebraic('C3'), chessboard, 1))
   turn = True # white to play
   while True:
+    benchmark(chessboard, castlingRights, enPassant, turn)
     printBoard(chessboard)
     moves = input().upper().split()
     for move in moves:
@@ -305,18 +403,25 @@ def demo():
         if piece == 6: castlingRights[CRSide:CRSide + 2] = False, False
         if piece == 4: castlingRights[CRSide + (squareFrom % 10 > 1)] = False
         if capture == -4: castlingRights[2 - CRSide + (squareTo % 10 > 1)] = False
-        benchmark(chessboard, castlingRights, enPassant, not turn)
         turn = not turn
 
 def benchmark(board, castlingRights, enPassant, turn=True):
   t0 = time.perf_counter()
-  move = findBestMove(6, board[:], castlingRights[:], enPassant, turn)
+  move = findBestMove(4, board[:], castlingRights[:], enPassant, turn)
   dt = (time.perf_counter() - t0) * 1000
   move_str = (
       f"{algebraic(move[0])}{algebraic(move[1])}" if move else "None"
   )
   print(f"move={move} ({move_str}) | time={dt:.2f} ms")
 
-# benchmark(chessboard, castlingRights, enPassant)
+benchmark(chessboard, castlingRights, enPassant)
+# demoBoard = [7, 7, 7, 7, 7, 7, 7, 7, 7, 7, 7, 7, 7, 7, 7, 7, 7, 7, 7, 7, 7, 0, 0, 0, -6, 0, 0, 0, 0, 7, 7, 0, -1, -1, 0, 0, 0, -1, -1, 7, 7, -1, 0, -2, 0, 0, -1, 0, 0, 7, 7, 0, 0, 0, 0, -1, 0, 0, 0, 7, 7, 0, 1, 0, 0, 1, 0, 0, 0, 7, 7, 0, 1, 0, 0, 0, 0, 1, 3, 7, 7, 0, 0, 0, 0, 6, 1, 0, 1, 7, 7, 0, -4, 0, 0, 0, 0, 0, 4, 7, 7, 7, 7, 7, 7, 7, 7, 7, 7, 7, 7, 7, 7, 7, 7, 7, 7, 7, 7, 7]
+# 
+# print(moveGen(24, demoBoard, [0, 0, 1, 1], 0))
+# demoBoard = [7, 7, 7, 7, 7, 7, 7, 7, 7, 7, 7, 7, 7, 7, 7, 7, 7, 7, 7, 7, 7, 0, 0, 0, 0, 0, 0, 0, 0, 7, 7, 0, -1, -1, 0, 0, 0, -1, -1, 7, 7, -1, 0, -2, 0, 0, -1, 0, 0, 7, 7, 0, 0, 0, 0, -1, 0, 0, 0, 7, 7, 0, 1, 0, 0, 1, 0, 0, 0, 7, 7, 0, 1, 0, 0, 0, 0, 1, 3, 7, 7, 0, 0, 0, 0, 6, 1, 0, 1, 7, 7, 0, -4, 0, 0, 0, 0, 0, 4, 7, 7, 7, 7, 7, 7, 7, 7, 7, 7, 7, 7, 7, 7, 7, 7, 7, 7, 7, 7, 7]
+# print()
+# printBoard(demoBoard)
+# print(isAttacked(23, demoBoard, 1))
 demo()
-printBoard(highlightMove([32] + moveGen(32, chessboard, castlingRights, 0), chessboard))
+# printBoard(highlightMove([32] + moveGen(32, chessboard, castlingRights, 0), chessboard))
+"b1c3 d7d5 g1f3 g8f6 b2b3 d5d4 c3b5 a7a6 b5a3 b8c6 c2c3 d4c3 d2c3 d8d1 e1d1 c8f5 c1d2 e7e5 a3c4 f6e4 d1e1 f7f6 c4e3 f5e6 g2g3 e8c8 c3c4 e4d2 f3d2 f8b4 a1d1 d8d2 d1d2 h8d8 e3d5 e6d5 c4d5 d8d5 e2e4 d5d2 f1h3 c8d8 a2a3 d2b2 a3b4 b2b1 e1d2 b1h1 d2c3 h1h2 h3e6 h2f2 g3g4 f2f4 g4g5"
