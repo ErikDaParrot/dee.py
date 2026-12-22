@@ -1,4 +1,5 @@
 import time
+import readline
 from constants import *
 
 chessboard = [
@@ -38,12 +39,26 @@ def moveGen(square, board, castlingRights, enPassant, kingLocation = None, inChe
     # pawn forward
     if board[dest := square - 10 * dir] == 0:
       # promotion
-      moves.extend((2, 3, 4, 5) if dest // 10 == 9 - 7 * (piece > 0) else (dest,))
+      if dest // 10 == 9 - 7 * (piece > 0):
+        for i in range(2, 6):
+          moveAppend(i * 1000 + dest)
+      else:
+        moveAppend(dest)
       if board[dest := square - 20 * dir] == 0 and square // 10 == 3 + 5 * (piece > 0): moveAppend(dest)
 
     # pawn captures
-    if -7 < board[dest := square - 9 * dir] * dir < 0 or (board[dest] == 0 and square + dir == enPassant): moveAppend(dest)
-    if -7 < board[dest := square - 11 * dir] * dir < 0 or (board[dest] == 0 and square - dir == enPassant): moveAppend(dest)
+    if -7 < board[dest := square - 9 * dir] * dir < 0 or (board[dest] == 0 and square + dir == enPassant):
+      if dest // 10 == 9 - 7 * (piece > 0):
+        for i in range(2, 6):
+          moveAppend(i * 1000 + dest)
+      else:
+        moveAppend(dest)
+    if -7 < board[dest := square - 11 * dir] * dir < 0 or (board[dest] == 0 and square - dir == enPassant):
+      if dest // 10 == 9 - 7 * (piece > 0):
+        for i in range(2, 6):
+          moveAppend(i * 1000 + dest)
+      else:
+        moveAppend(dest)
   elif pieceType == 2:
     for dest in KNIGHT_MOVES[square - 21]:
       if board[dest] * dir <= 0:
@@ -93,7 +108,7 @@ def moveGen(square, board, castlingRights, enPassant, kingLocation = None, inChe
     legalMoves = []
     legalAppend = legalMoves.append
     for dest in moves:
-      capture = board[dest]
+      capture = board[dest % 1000]
       movePiece(square, dest, board) 
       if not isAttacked(kingLocation, board, oppDir):
         legalAppend(dest)
@@ -155,7 +170,7 @@ def allMoves(turn, board, castlingRights, enPassant):
     if 7 > pieceType > 0:
       pieceVal = WEIGHTS[pieceType]
       for dest in moveGen(square, board, castlingRights, enPassant, kingLocation, inCheck):
-        moveAppend((5000 + WEIGHTS[capture] * 1000 - pieceVal if (capture := -board[dest] * dir) > 0 else pieceVal, (square, dest)))
+        moveAppend((5000 + WEIGHTS[capture] * 1000 - pieceVal if (capture := -board[dest % 1000] * dir) > 0 else pieceVal, (square, dest)))
   moves.sort(key = lambda x: x[0], reverse = True)
   return [move[-1] for move in moves]
 
@@ -163,6 +178,11 @@ def movePiece(squareFrom, squareTo, board):
   piece = board[squareFrom]
   dir = 2 * (piece > 0) - 1
   pieceType = piece * dir
+  
+  if squareTo >= 1000:
+    board[squareFrom] = squareTo // 1000 * dir
+    squareTo %= 1000
+  
   distance = squareFrom - squareTo
   
   # castling
@@ -173,13 +193,15 @@ def movePiece(squareFrom, squareTo, board):
   # en passant
   if pieceType == 1:
     if distance % 10 and board[squareTo] == 0: board[squareTo + dir * 10] = 0
-    if squareTo < 6: 
-      board[squareFrom] = squareTo * dir
-      squareTo = squareFrom - 10 * dir
   
   board[squareFrom], board[squareTo] = 0, board[squareFrom]
 
 def undoMove(squareFrom, squareTo, capture, board):
+  # printBoard(board)
+  # print("undo ", capture, squareFrom, squareTo)
+  promote = squareTo // 1000
+  if squareTo >= 1000:
+    squareTo %= 1000
   piece = board[squareTo]
   dir = 2 * (piece > 0) - 1
   pieceType = piece * dir
@@ -187,17 +209,22 @@ def undoMove(squareFrom, squareTo, capture, board):
   
   # castling
   if pieceType == 6 and abs(distance) == 2:
-    if distance < 0: movePiece(squareFrom + 1, squareFrom + 3, board)
-    else: movePiece(squareFrom - 1, squareFrom - 4, board)
+    if pieceType == 6 and abs(distance) == 2:
+      if distance < 0:
+        board[squareFrom + 3] = board[squareFrom + 1]
+        board[squareFrom + 1] = 0
+      else:
+        board[squareFrom - 4] = board[squareFrom - 1]
+        board[squareFrom - 1] = 0
 
   # en passant
-  if pieceType == 1:
-    if distance % 10 and capture == 0: board[squareTo + dir * 10] = -dir
-    # if squareTo < 6: 
-    #   board[squareFrom] = squareTo * dir
-    #   squareTo = squareFrom - 10 * dir
-  
-  board[squareTo], board[squareFrom] = capture, board[squareTo]
+  if pieceType == 1 and distance % 10 and capture == 0: board[squareTo + dir * 10] = -dir
+  # print("undo2 ", capture, board[squareFrom], board[squareTo])
+  if promote:
+    board[squareFrom] = dir
+    board[squareTo] = capture
+  else:
+    board[squareFrom], board[squareTo] = piece, capture
 
 def evaluate(board, dir):
   score = 0
@@ -250,8 +277,8 @@ def findBestMove(depth, board, castlingRights, enPassant, turn, alpha = -1e9, be
   bestMove = None
   oppTurn = not turn
   lowerDepth = depth - 1
-  printBoard(board)
-  print(depth)
+  # printBoard(board)
+  # print(depth)
   allMove = allMoves(turn, board, castlingRights, enPassant)
 
   if transMove in allMove:
@@ -260,7 +287,7 @@ def findBestMove(depth, board, castlingRights, enPassant, turn, alpha = -1e9, be
   
   for squareFrom, squareTo in allMove:
     piece = board[squareFrom] * dir
-    capture = board[squareTo]
+    capture = board[squareTo % 1000]
     captureType = capture * dir
     newEP = 0
 
@@ -268,7 +295,8 @@ def findBestMove(depth, board, castlingRights, enPassant, turn, alpha = -1e9, be
       newCR = castlingRights[:]
       sideCR = 2 * turn
       if piece == 6:
-        newCR[sideCR:][:2] = False, False
+        newCR[sideCR] = False
+        newCR[sideCR + 1] = False
       if piece == 4:
         newCR[sideCR + (squareFrom % 10 > 1)] = False
       if captureType == -4:
@@ -276,12 +304,27 @@ def findBestMove(depth, board, castlingRights, enPassant, turn, alpha = -1e9, be
     else:
       newCR = castlingRights
 
+    # if squareTo < 10:
+    #   print("promote")
+    # newBoard = board[:]
     movePiece(squareFrom, squareTo, board)
+    # secondBoard = board[:]
     if piece == 1 and abs(squareFrom - squareTo) == 20:
       newEP = squareTo
     # printBoard(board)
     value = -findBestMove(lowerDepth, board, newCR, newEP, oppTurn, -beta, -alpha, False)
     undoMove(squareFrom, squareTo, capture, board)
+
+    # if any(board[sq] not in range(-6, 7) for sq in LEGAL_SQUARES):
+    #   # printBoard(newBoard)
+    #   # print(algebraic(squareFrom) + algebraic(squareTo))
+    #   print(secondBoard)
+    #   print("Corrupted square:", [
+    #       (sq, board[sq]) for sq in LEGAL_SQUARES if board[sq] not in range(-6, 7)
+    #   ])
+    #   printBoard(board)
+    #   print(squareFrom, squareTo, capture)
+    #   raise RuntimeError("Invalid piece/sentinel on playable square")
     
     if value > best: best, bestMove = value, (squareFrom, squareTo)
     if value > alpha: alpha = value
@@ -328,11 +371,12 @@ def quiescence(board, castlingRights, enPassant, turn, alpha, beta, depth=6):
     if 0 < pieceType < 7:
       attackerVal = weights[pieceType]
       for dest in moveGen(square, board, castlingRights, enPassant, kingLocation, inCheck):
-        if dest < 6:
-          targetSq = square - 10 * dir
-          capType = -board[targetSq] * dir
+        if dest >= 1000:
+          promoPiece = dest // 1000
+          actualDest = dest % 1000
+          capType = -board[actualDest] * dir
           capVal = weights[capType] if capType > 0 else 0
-          score = 8000 + capVal * 1000 + (weights[dest] - weights[1])
+          score = 8000 + capVal * 1000 + (weights[promoPiece] - weights[1])
           appendCapture((score, (square, dest)))
         else:
           capType = -board[dest] * dir
@@ -348,7 +392,7 @@ def quiescence(board, castlingRights, enPassant, turn, alpha, beta, depth=6):
 
   for _, (squareFrom, squareTo) in captures:
     piece = board[squareFrom] * dir
-    capture = board[squareTo]
+    capture = board[squareTo % 1000]
     newEP = 0
 
     movePiece(squareFrom, squareTo, board)
@@ -407,21 +451,22 @@ def demo():
 
 def benchmark(board, castlingRights, enPassant, turn=True):
   t0 = time.perf_counter()
-  move = findBestMove(4, board[:], castlingRights[:], enPassant, turn)
+  move = findBestMove(5, board[:], castlingRights[:], enPassant, turn)
   dt = (time.perf_counter() - t0) * 1000
   move_str = (
-      f"{algebraic(move[0])}{algebraic(move[1])}" if move else "None"
+    f"{algebraic(move[0])}{algebraic(move[1])}" if move else "None"
   )
   print(f"move={move} ({move_str}) | time={dt:.2f} ms")
 
-benchmark(chessboard, castlingRights, enPassant)
-# demoBoard = [7, 7, 7, 7, 7, 7, 7, 7, 7, 7, 7, 7, 7, 7, 7, 7, 7, 7, 7, 7, 7, 0, 0, 0, -6, 0, 0, 0, 0, 7, 7, 0, -1, -1, 0, 0, 0, -1, -1, 7, 7, -1, 0, -2, 0, 0, -1, 0, 0, 7, 7, 0, 0, 0, 0, -1, 0, 0, 0, 7, 7, 0, 1, 0, 0, 1, 0, 0, 0, 7, 7, 0, 1, 0, 0, 0, 0, 1, 3, 7, 7, 0, 0, 0, 0, 6, 1, 0, 1, 7, 7, 0, -4, 0, 0, 0, 0, 0, 4, 7, 7, 7, 7, 7, 7, 7, 7, 7, 7, 7, 7, 7, 7, 7, 7, 7, 7, 7, 7, 7]
-# 
+# benchmark(chessboard, castlingRights, enPassant)
+# demoBoard = [7, 7, 7, 7, 7, 7, 7, 7, 7, 7, 7, 7, 7, 7, 7, 7, 7, 7, 7, 7, 7, 0, 0, 0, -6, 0, 0, 0, 0, 7, 7, 0, -1, -1, 0, 0, 0, -1, -1, 7, 7, -1, 0, -2, 0, 3, 1, 0, 0, 7, 7, 0, 0, 0, 0, -1, 0, 0, 0, 7, 7, 0, 1, 0, 0, -4, 0, 0, 0, 7, 7, 0, 1, 6, 0, 0, 0, 0, 0, 7, 7, 0, 0, 0, 0, 0, 0, 0, 0, 7, 7, 0, 0, 0, 0, 0, 0, 0, 0, 7, 7, 7, 7, 7, 7, 7, 7, 7, 7, 7, 7, 7, 7, 7, 7, 7, 7, 7, 7, 7] 
 # print(moveGen(24, demoBoard, [0, 0, 1, 1], 0))
-# demoBoard = [7, 7, 7, 7, 7, 7, 7, 7, 7, 7, 7, 7, 7, 7, 7, 7, 7, 7, 7, 7, 7, 0, 0, 0, 0, 0, 0, 0, 0, 7, 7, 0, -1, -1, 0, 0, 0, -1, -1, 7, 7, -1, 0, -2, 0, 0, -1, 0, 0, 7, 7, 0, 0, 0, 0, -1, 0, 0, 0, 7, 7, 0, 1, 0, 0, 1, 0, 0, 0, 7, 7, 0, 1, 0, 0, 0, 0, 1, 3, 7, 7, 0, 0, 0, 0, 6, 1, 0, 1, 7, 7, 0, -4, 0, 0, 0, 0, 0, 4, 7, 7, 7, 7, 7, 7, 7, 7, 7, 7, 7, 7, 7, 7, 7, 7, 7, 7, 7, 7, 7]
-# print()
+# demoBoard = [7, 7, 7, 7, 7, 7, 7, 7, 7, 7, 7, 7, 7, 7, 7, 7, 7, 7, 7, 7, 7, 0, 0, 0, -6, 0, 0, 0, 0, 7, 7, 0, -1, -1, 0, 0, 0, 1, -1, 7, 7, -1, 0, -2, 0, 3, 0, 0, 0, 7, 7, 0, 0, 0, 0, -1, 0, 0, 0, 7, 7, 0, -4, 0, 0, 0, 0, 0, 0, 7, 7, 0, 1, 6, 0, 0, 0, 0, 0, 7, 7, 0, 0, 0, 0, 0, 0, 0, 0, 7, 7, 0, 0, 0, 0, 0, 0, 0, 0, 7, 7, 7, 7, 7, 7, 7, 7, 7, 7, 7, 7, 7, 7, 7, 7, 7, 7, 7, 7, 7]
 # printBoard(demoBoard)
+# all = allMoves()
+# print()
 # print(isAttacked(23, demoBoard, 1))
 demo()
 # printBoard(highlightMove([32] + moveGen(32, chessboard, castlingRights, 0), chessboard))
 "b1c3 d7d5 g1f3 g8f6 b2b3 d5d4 c3b5 a7a6 b5a3 b8c6 c2c3 d4c3 d2c3 d8d1 e1d1 c8f5 c1d2 e7e5 a3c4 f6e4 d1e1 f7f6 c4e3 f5e6 g2g3 e8c8 c3c4 e4d2 f3d2 f8b4 a1d1 d8d2 d1d2 h8d8 e3d5 e6d5 c4d5 d8d5 e2e4 d5d2 f1h3 c8d8 a2a3 d2b2 a3b4 b2b1 e1d2 b1h1 d2c3 h1h2 h3e6 h2f2 g3g4 f2f4 g4g5"
+"b1c3 d7d5 g1f3 d5d4 c3e4 g8f6 d2d3 c7c5 c2c3 d4c3"
