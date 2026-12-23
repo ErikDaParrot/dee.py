@@ -96,15 +96,10 @@ def moveGen(square, board, castlingRights, enPassant, kingLocation = None, inChe
   # filter legal moves
   if not moves: return []
 
-  canEP = pinned = False
-  if not inCheck:
-    canEP = pieceType == 1 and abs(enPassant - square) == 1
-    onDiag = abs(square // 10 - kingLocation // 10) == abs(square % 10 - kingLocation % 10)
-    onOrth = square // 10 == kingLocation // 10 or square % 10 == kingLocation % 10
-    if not canEP and (onDiag or onOrth):
-      newBoard = board[:]; newBoard[square] = 0
-      pinned = isAttacked(kingLocation, newBoard, oppDir)
-  if pieceType != 6 and (inCheck or pinned or canEP):
+  canEP = pieceType == 1 and abs(enPassant - square) == 1
+  onDiag = abs(square // 10 - kingLocation // 10) == abs(square % 10 - kingLocation % 10)
+  onOrth = square // 10 == kingLocation // 10 or square % 10 == kingLocation % 10
+  if pieceType != 6 and (inCheck or canEP or onDiag or onOrth):
     legalMoves = []
     legalAppend = legalMoves.append
     for dest in moves:
@@ -227,14 +222,17 @@ def undoMove(squareFrom, squareTo, capture, board):
     board[squareFrom], board[squareTo] = piece, capture
 
 def evaluate(board, dir):
+  weights = WEIGHTS
+  whitePST = WHITE_PST
+  blackPST = BLACK_PST
   score = 0
   for square in LEGAL_SQUARES:
     piece = board[square]
     if 0 < piece < 7:
-      score += WEIGHTS[piece] + WHITE_PST[piece][square]
+      score += weights[piece] + whitePST[piece][square]
     elif -7 < piece < 0:
       piece = -piece
-      score -= WEIGHTS[piece] + BLACK_PST[piece][square]
+      score -= weights[piece] + blackPST[piece][square]
   return score * dir
 
 def computeHash(board, turn, castlingRights, enPassant):
@@ -330,10 +328,10 @@ def findBestMove(depth, board, castlingRights, enPassant, turn, alpha = -1e9, be
     if value > alpha: alpha = value
     if not root and alpha >= beta: return best
 
-  if not allMove: return (-100000 - depth) * isAttacked(board.index(6 * dir), board, -dir)
+  if not allMove: return (-100000 - depth) if isAttacked(board.index(6 * dir), board, -dir) else 0
 
-  # if len(TRANS_TABLE) >= 200_000:
-  #   TRANS_TABLE.clear()
+  if len(TRANS_TABLE) >= TT_MAX_ENTRIES:
+    TRANS_TABLE.clear()
 
   if best <= origAlpha: flag = "U"
   elif best >= beta: flag = "L"
@@ -371,23 +369,20 @@ def quiescence(board, castlingRights, enPassant, turn, alpha, beta, depth=6):
     if 0 < pieceType < 7:
       attackerVal = weights[pieceType]
       for dest in moveGen(square, board, castlingRights, enPassant, kingLocation, inCheck):
+        score = 0
         if dest >= 1000:
-          promoPiece = dest // 1000
-          actualDest = dest % 1000
-          capType = -board[actualDest] * dir
+          capType = -board[dest % 1000] * dir
           capVal = weights[capType] if capType > 0 else 0
-          score = 8000 + capVal * 1000 + (weights[promoPiece] - weights[1])
-          appendCapture((score, (square, dest)))
+          score = 8000 + capVal * 1000 + (weights[dest // 1000] - weights[1])
         else:
           capType = -board[dest] * dir
           if capType > 0:
             score = 5000 + weights[capType] * 1000 - attackerVal
-            appendCapture((score, (square, dest)))
           elif capType == 0 and pieceType == 1 and abs(square - dest) in (9, 11):
             score = 5000 + weights[1] * 1000 - attackerVal
-            appendCapture((score, (square, dest)))
+        appendCapture((score, (square, dest)))
 
-  captures.sort(key=lambda x: x[0], reverse=True)
+  if captures: captures.sort(key=lambda x: x[0], reverse=True)
   oppTurn = not turn
 
   for _, (squareFrom, squareTo) in captures:

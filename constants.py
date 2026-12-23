@@ -1,4 +1,4 @@
-import random
+import random, json
 
 IN_BOARD = lambda x: 21 <= x <= 98 and 1 <= (x % 10) <= 8
 
@@ -107,33 +107,40 @@ for pieceType, table in enumerate(PST):
       WHITE_PST[pieceType][square] = table[row * 8 + col]
       BLACK_PST[pieceType][square] = table[(7 - row) * 8 + col]
 
-TT_FILE = "transposition.txt"
+TT_FILE = "transpos.json"
+TT_MAX_ENTRIES = 150_000
 
-def saveTT(transTable = TRANS_TABLE, file = TT_FILE, maxEntries = 500_000):
-  with open(file, "w", encoding="utf-8") as f:
-    for count, (key, entry) in enumerate(transTable.items()):
-      # if count >= maxEntries:
-      #   break
-      depth, score, flag, best_move = entry
-      m_from, m_to = best_move if best_move is not None else (-1, -1)
-      f.write(f"{key}|{depth}|{score}|{flag}|{m_from}|{m_to}\n")
+def saveTT(tt=TRANS_TABLE, filepath=TT_FILE, max_entries=TT_MAX_ENTRIES):
+  # Keep the most recently used entries up to max_entries
+  items = list(tt.items())[-max_entries:]
+  payload = [
+    [
+      str(key),
+      entry[0],
+      entry[1],
+      entry[2],
+      list(entry[3]) if entry[3] is not None else None,
+    ]
+    for key, entry in items
+  ]
+  with open(filepath, "w", encoding="utf-8") as f:
+    json.dump(payload, f, separators=(",", ":"))
 
 
-def loadTT(transTable = TRANS_TABLE, file = TT_FILE):
+def loadTT(tt=TRANS_TABLE, filepath=TT_FILE, max_entries=TT_MAX_ENTRIES):
   try:
-    with open(file, "r", encoding="utf-8") as f:
-      for line in f:
-        parts = line.strip().split("|")
-        if len(parts) != 6:
-          continue
-        key = int(parts[0])
-        depth = int(parts[1])
-        score = float(parts[2]) if "." in parts[2] or "e" in parts[2].lower() else int(parts[2])
-        flag = parts[3]
-        m_from, m_to = int(parts[4]), int(parts[5])
-        best_move = None if (m_from < 0 and m_to < 0) else (m_from, m_to)
-        transTable[key] = (depth, score, flag, best_move)
+    with open(filepath, "r", encoding="utf-8") as f:
+      payload = json.load(f)
   except FileNotFoundError:
-    pass
+    return
+
+  tt.clear()
+  for row in payload[-max_entries:]:
+    key = int(row[0])
+    depth = int(row[1])
+    score = row[2]
+    flag = row[3]
+    best_move = tuple(row[4]) if row[4] is not None else None
+    tt[key] = (depth, score, flag, best_move)
 
 loadTT()
