@@ -332,8 +332,8 @@ def findBestMove(depth, board, castlingRights, enPassant, turn, alpha = -1e9, be
 
   if not allMove: return (-100000 - depth) * isAttacked(board.index(6 * dir), board, -dir)
 
-  if len(TRANS_TABLE) >= 200_000:
-    TRANS_TABLE.clear()
+  # if len(TRANS_TABLE) >= 200_000:
+  #   TRANS_TABLE.clear()
 
   if best <= origAlpha: flag = "U"
   elif best >= beta: flag = "L"
@@ -451,7 +451,7 @@ def demo():
 
 def benchmark(board, castlingRights, enPassant, turn=True):
   t0 = time.perf_counter()
-  move = findBestMove(6, board[:], castlingRights[:], enPassant, turn)
+  move = findBestMove(5, board[:], castlingRights[:], enPassant, turn)
   dt = (time.perf_counter() - t0) * 1000
   move_str = (
     f"{algebraic(move[0])}{algebraic(move[1])}" if move else "None"
