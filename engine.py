@@ -204,13 +204,12 @@ def undoMove(squareFrom, squareTo, capture, board):
   
   # castling
   if pieceType == 6 and abs(distance) == 2:
-    if pieceType == 6 and abs(distance) == 2:
-      if distance < 0:
-        board[squareFrom + 3] = board[squareFrom + 1]
-        board[squareFrom + 1] = 0
-      else:
-        board[squareFrom - 4] = board[squareFrom - 1]
-        board[squareFrom - 1] = 0
+    if distance < 0:
+      board[squareFrom + 3] = board[squareFrom + 1]
+      board[squareFrom + 1] = 0
+    else:
+      board[squareFrom - 4] = board[squareFrom - 1]
+      board[squareFrom - 1] = 0
 
   # en passant
   if pieceType == 1 and distance % 10 and capture == 0: board[squareTo + dir * 10] = -dir
@@ -221,18 +220,63 @@ def undoMove(squareFrom, squareTo, capture, board):
   else:
     board[squareFrom], board[squareTo] = piece, capture
 
-def evaluate(board, dir):
-  weights = WEIGHTS
-  whitePST = WHITE_PST
-  blackPST = BLACK_PST
-  score = 0
+def evaluate(board, dir, castlingRights):
+  midgame = 0
+  endgame = 0
+  phase = 0
+  whiteMG, blackMG = WHITE_MG, BLACK_MG
+  whiteEG, blackEG = WHITE_EG, BLACK_EG
+  gamePhase = PHASE
+
   for square in LEGAL_SQUARES:
     piece = board[square]
     if 0 < piece < 7:
-      score += weights[piece] + whitePST[piece][square]
+      piece -= 1
+      midgame += whiteMG[piece][square]
+      endgame += whiteEG[piece][square]
+      phase += gamePhase[piece]
     elif -7 < piece < 0:
-      piece = -piece
-      score -= weights[piece] + blackPST[piece][square]
+      piece = -piece - 1
+      midgame -= blackMG[piece][square]
+      endgame -= blackEG[piece][square]
+      phase += gamePhase[piece]
+
+  if phase > 14:
+    if not (castlingRights[2] or castlingRights[3]):
+      if board.index(6) in WK_HOME:
+        midgame -= 25
+    if not (castlingRights[0] or castlingRights[1]):
+      if board.index(-6) in BK_HOME:
+        midgame += 25
+    if board[97] == 6:
+      for square in WK_SHIELD:
+        if board[square] != 1:
+          midgame -= 12
+    elif board[93] == 6:
+      for square in WQ_SHIELD:
+        if board[square] != 1:
+          midgame -= 12
+    if board[27] == -6:
+      for square in BK_SHIELD:
+        if board[square] != -1:
+          midgame += 12
+    elif board[23] == -6:
+      for square in BQ_SHIELD:
+        if board[square] != -1:
+          midgame += 12
+  
+  if phase > 16:
+    for square in WM_HOME:
+      if board[square] in (2, 3):
+        midgame -= 15
+    for square in BM_HOME:
+      if board[square] in (-2, -3):
+        midgame += 15
+
+  
+  MGPhase = 24 if phase > 24 else phase
+  EGPhase = 24 - MGPhase
+  score = (midgame * MGPhase + endgame * EGPhase) // 24
   return score * dir
 
 def computeHash(board, turn, castlingRights, enPassant):
@@ -250,13 +294,13 @@ def computeHash(board, turn, castlingRights, enPassant):
     hash ^= Z_EP[enPassant]
   return hash
 
-def findBestMove(depth, board, castlingRights, enPassant, turn, alpha = -1e9, beta = 1e9, root = True):
+def findBestMove(board, castlingRights, enPassant, turn, depth = DEPTH, alpha = -1e9, beta = 1e9, root = True):
   dir = 2 * turn - 1
-  if depth == 0: return quiescence(board, castlingRights, enPassant, turn, alpha, beta, 4)
+  if depth == 0: return quiescence(board, castlingRights, enPassant, turn, alpha, beta, DEPTH)
 
   origAlpha = alpha
   transKey = computeHash(board, turn, castlingRights, enPassant)
-  transEntry = TRANS_TABLE.get(transKey)
+  transEntry = getTT(transKey)
   transMove = None
 
   if transEntry is not None:
@@ -271,10 +315,9 @@ def findBestMove(depth, board, castlingRights, enPassant, turn, alpha = -1e9, be
       if alpha >= beta:
         return transScore
 
-  best = -10**9
+  best = -1e9
   bestMove = None
   oppTurn = not turn
-  lowerDepth = depth - 1
   # printBoard(board)
   # print(depth)
   allMove = allMoves(turn, board, castlingRights, enPassant)
@@ -310,7 +353,7 @@ def findBestMove(depth, board, castlingRights, enPassant, turn, alpha = -1e9, be
     if piece == 1 and abs(squareFrom - squareTo) == 20:
       newEP = squareTo
     # printBoard(board)
-    value = -findBestMove(lowerDepth, board, newCR, newEP, oppTurn, -beta, -alpha, False)
+    value = -findBestMove(board, newCR, newEP, oppTurn, depth - 1, -beta, -alpha, False)
     undoMove(squareFrom, squareTo, capture, board)
 
     # if any(board[sq] not in range(-6, 7) for sq in LEGAL_SQUARES):
@@ -330,37 +373,44 @@ def findBestMove(depth, board, castlingRights, enPassant, turn, alpha = -1e9, be
 
   if not allMove: return (-100000 - depth) if isAttacked(board.index(6 * dir), board, -dir) else 0
 
-  if len(TRANS_TABLE) >= TT_MAX_ENTRIES:
-    TRANS_TABLE.clear()
+  # if len(TRANS_TABLE) >= TT_MAX_ENTRIES:
+  #   TRANS_TABLE.clear()
 
   if best <= origAlpha: flag = "U"
   elif best >= beta: flag = "L"
   else: flag = "E"
-  TRANS_TABLE[transKey] = (depth, best, flag, bestMove)
+  putTT(transKey, depth, best, flag, bestMove)
   
   return bestMove if root else best
 
-def quiescence(board, castlingRights, enPassant, turn, alpha, beta, depth=6):
+def quiescence(board, castlingRights, enPassant, turn, alpha, beta, depth = DEPTH, checkExtLeft = 2):
   dir = 2 * turn - 1
   oppDir = -dir
-  standPat = evaluate(board, dir)
+  standPat = evaluate(board, dir, castlingRights)
+  kingLocation = board.index(6 * dir)
+  inCheck = isAttacked(kingLocation, board, oppDir)
 
-  if depth <= 0:
-    return standPat
-  if standPat >= beta:
-    return beta
-  if standPat > alpha:
-    alpha = standPat
+  if not inCheck:
+    if depth <= 0:
+      return standPat
+    if standPat >= beta:
+      return beta
+    if standPat > alpha:
+      alpha = standPat
+  else:
+    if checkExtLeft > 0:
+      depth += 1
+      checkExtLeft -= 1
 
   # if 6 * dir not in board:
   #   print("Missing king:", 6 * dir, "turn:", turn, "dir:", dir)
   #   printBoard(board)
   #   print(board)
   #   raise ValueError(f"King {6 * dir} missing from board")
-  kingLocation = board.index(6 * dir)
-  inCheck = isAttacked(kingLocation, board, oppDir)
+  
   weights = WEIGHTS
   captures = []
+  hasLegal = False
   appendCapture = captures.append
 
   for square in LEGAL_SQUARES:
@@ -369,6 +419,7 @@ def quiescence(board, castlingRights, enPassant, turn, alpha, beta, depth=6):
     if 0 < pieceType < 7:
       attackerVal = weights[pieceType]
       for dest in moveGen(square, board, castlingRights, enPassant, kingLocation, inCheck):
+        hasLegal = True
         score = 0
         if dest >= 1000:
           capType = -board[dest % 1000] * dir
@@ -380,7 +431,14 @@ def quiescence(board, castlingRights, enPassant, turn, alpha, beta, depth=6):
             score = 5000 + weights[capType] * 1000 - attackerVal
           elif capType == 0 and pieceType == 1 and abs(square - dest) in (9, 11):
             score = 5000 + weights[1] * 1000 - attackerVal
-        appendCapture((score, (square, dest)))
+          elif inCheck:
+            score = 100
+        if score > 0: appendCapture((score, (square, dest)))
+
+  if inCheck and not hasLegal:
+    return -100000
+  if depth <= 0 and not inCheck:
+    return evaluate(board, dir, castlingRights)
 
   if captures: captures.sort(key=lambda x: x[0], reverse=True)
   oppTurn = not turn
@@ -388,18 +446,30 @@ def quiescence(board, castlingRights, enPassant, turn, alpha, beta, depth=6):
   for _, (squareFrom, squareTo) in captures:
     piece = board[squareFrom] * dir
     capture = board[squareTo % 1000]
+    captureType = capture * dir
     newEP = 0
+
+    if piece == 6 or piece == 4 or captureType == -4:
+      newCR = castlingRights[:]
+      sideCR = 2 * turn
+      if piece == 6:
+        newCR[sideCR] = False
+        newCR[sideCR + 1] = False
+      if piece == 4:
+        newCR[sideCR + (squareFrom % 10 > 1)] = False
+      if captureType == -4:
+        newCR[2 - sideCR + (squareTo % 10 > 1)] = False
+    else:
+      newCR = castlingRights
 
     movePiece(squareFrom, squareTo, board)
     if piece == 1 and abs(squareFrom - squareTo) == 20:
       newEP = squareTo
-    score = -quiescence(board, castlingRights, newEP, oppTurn, -beta, -alpha, depth - 1)
+    score = -quiescence(board, newCR, newEP, oppTurn, -beta, -alpha, depth - 1, checkExtLeft)
     undoMove(squareFrom, squareTo, capture, board)
 
-    if score >= beta:
-      return beta
-    if score > alpha:
-      alpha = score
+    if score >= beta: return beta
+    if score > alpha: alpha = score
 
   return alpha
 
@@ -444,9 +514,30 @@ def demo():
         if capture == -4: castlingRights[2 - CRSide + (squareTo % 10 > 1)] = False
         turn = not turn
 
+# def iterativeDeepening(board, castlingRights, enPassant, turn, maxDepth = DEPTH, timeLimit = 3000):
+#   startTime = time.perf_counter()
+#   deadline = startTime + (timeLimit / 1000.0)
+#   bestMove = None
+#   completedDepth = 0
+# 
+#   for currentDepth in range(1, maxDepth + 1):
+#     # Always finish depth 1 so we have at least one legal move
+#     if currentDepth > 1 and time.perf_counter() >= deadline: break
+# 
+#     candidateMove = findBestMove(board[:], castlingRights[:], enPassant, turn, currentDepth)
+#     if candidateMove is not None:
+#       bestMove = candidateMove
+#       completedDepth = currentDepth
+# 
+#     if time.perf_counter() >= deadline:
+#       break
+# 
+#   elapsedMs = (time.perf_counter() - startTime) * 1000.0
+#   return bestMove, completedDepth, elapsedMs
+
 def benchmark(board, castlingRights, enPassant, turn=True):
   t0 = time.perf_counter()
-  move = findBestMove(5, board[:], castlingRights[:], enPassant, turn)
+  move = findBestMove(board[:], castlingRights[:], enPassant, turn)
   dt = (time.perf_counter() - t0) * 1000
   move_str = (
     f"{algebraic(move[0])}{algebraic(move[1])}" if move else "None"
@@ -454,7 +545,4 @@ def benchmark(board, castlingRights, enPassant, turn=True):
   print(f"move={move} ({move_str}) | time={dt:.2f} ms")
   saveTT()
 
-
 demo()
-"b1c3 d7d5 g1f3 g8f6 b2b3 d5d4 c3b5 a7a6 b5a3 b8c6 c2c3 d4c3 d2c3 d8d1 e1d1 c8f5 c1d2 e7e5 a3c4 f6e4 d1e1 f7f6 c4e3 f5e6 g2g3 e8c8 c3c4 e4d2 f3d2 f8b4 a1d1 d8d2 d1d2 h8d8 e3d5 e6d5 c4d5 d8d5 e2e4 d5d2 f1h3 c8d8 a2a3 d2b2 a3b4 b2b1 e1d2 b1h1 d2c3 h1h2 h3e6 h2f2 g3g4 f2f4 g4g5"
-"b1c3 d7d5 g1f3 d5d4 c3e4 g8f6 d2d3 c7c5 c2c3 d4c3"
