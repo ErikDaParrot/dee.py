@@ -138,11 +138,14 @@ def isAttacked(square, board, dir):
       if pieceOn == ROOK or pieceOn == QUEEN: return True
   return False
 
-def allMoves(turn, board, castlingRights, enPassant, kingLocation = None):
+def allMoves(turn, board, castlingRights, enPassant, WKSquare = None, BKSquare = None):
   moves = []
   moveAppend = moves.append
   dir = 2 * turn - 1
-  if kingLocation is None: kingLocation = board.index(6 * dir)
+  if WKSquare is None: WKSquare = board.index(6)
+  if BKSquare is None: BKSquare = board.index(-6)
+  kingLocation = WKSquare if turn else BKSquare
+  oppKing = BKSquare if turn else WKSquare
   inCheck = isAttacked(kingLocation, board, -dir)
   
   for square in LEGAL_SQUARES:
@@ -150,9 +153,21 @@ def allMoves(turn, board, castlingRights, enPassant, kingLocation = None):
     if 7 > pieceType > 0:
       pieceVal = WEIGHTS[pieceType]
       for dest in moveGen(square, board, castlingRights, enPassant, kingLocation, inCheck):
-        moveAppend((5000 + WEIGHTS[capture] * 1000 - pieceVal if (capture := -board[dest % 1000] * dir) > 0 else pieceVal, (square, dest)))
+        rawCapture = board[dest % 1000]
+        capture = -rawCapture * dir
+        score = pieceVal
+        if capture > 0:
+          score = 5000 + WEIGHTS[capture] * 1000 - pieceVal
+
+        # Boost checks
+        movePiece(square, dest, board)
+        if isAttacked(oppKing, board, dir):
+          score += 3000
+        undoMove(square, dest, rawCapture, board)
+
+        moveAppend((score, (square, dest)))
+        
   moves.sort(key = lambda x: x[0], reverse = True)
-  
   return [move[-1] for move in moves]
 
 def movePiece(squareFrom, squareTo, board):
@@ -217,6 +232,12 @@ def updateNewVar(piece, captureType, squareFrom, squareTo, turn, castlingRights,
 
   return newEP, newWK, newBK, newCR
 
+def updateKing(turn, board, WKSquare, BKSquare):
+  if WKSquare is None: WKSquare = board.index(6)
+  if BKSquare is None: BKSquare = board.index(-6)
+  kingLocation = WKSquare if turn else BKSquare
+  return WKSquare, BKSquare, kingLocation  
+
 def computeHash(board, turn, castlingRights, enPassant):
   hash = 0
   for square in LEGAL_SQUARES:
@@ -278,11 +299,8 @@ def findBestMove(board, castlingRights, enPassant, turn, zHash = None, WKSquare 
   dir = 2 * turn - 1
   if depth == 0: return quiescence(board, castlingRights, enPassant, turn, zHash, WKSquare, BKSquare, alpha, beta, min(DEPTH, 4))
 
-  if WKSquare is None: WKSquare = board.index(6)
-  if BKSquare is None: BKSquare = board.index(-6)
-  kingLocation = WKSquare if turn else BKSquare
-
   origAlpha = alpha
+  WKSquare, BKSquare, kingLocation = updateKing(turn, board, WKSquare, BKSquare)
   transHash = computeHash(board, turn, castlingRights, enPassant) if zHash is None else zHash
   transEntry = getTT(transHash)
   transMove = None
@@ -298,7 +316,7 @@ def findBestMove(board, castlingRights, enPassant, turn, zHash = None, WKSquare 
   best = -1e9
   bestMove = None
   oppTurn = not turn
-  allMove = allMoves(turn, board, castlingRights, enPassant, kingLocation)
+  allMove = allMoves(turn, board, castlingRights, enPassant, WKSquare, BKSquare)
 
   if transMove in allMove:
     allMove.remove(transMove)
@@ -335,9 +353,7 @@ def quiescence(board, castlingRights, enPassant, turn, transHash = None, WKSquar
   origAlpha = alpha
   standPat = evaluate(board, dir, castlingRights, WKSquare, BKSquare)
   
-  if WKSquare is None: WKSquare = board.index(6)
-  if BKSquare is None: BKSquare = board.index(-6)
-  kingLocation = WKSquare if turn else BKSquare
+  WKSquare, BKSquare, kingLocation = updateKing(turn, board, WKSquare, BKSquare)
   inCheck = isAttacked(kingLocation, board, oppDir)
 
   if transHash is None: transHash = computeHash(board, turn, castlingRights, enPassant)
@@ -413,6 +429,7 @@ def quiescence(board, castlingRights, enPassant, turn, transHash = None, WKSquar
     score = -quiescence(board, newCR, newEP, oppTurn, newZHash, newWK, newBK, -beta, -alpha, depth - 1, checkExtLeft)
     undoMove(squareFrom, squareTo, capture, board)
 
+    if score > bestScore: bestScore = score
     if score >= beta: 
       putQT(transHash, depth, score, "L")
       return beta
@@ -427,13 +444,19 @@ def evaluate(board, dir, castlingRights, WKSquare = None, BKSquare = None):
   whiteMG, blackMG = WHITE_MG, BLACK_MG
   whiteEG, blackEG = WHITE_EG, BLACK_EG
   phase, gamePhase = 0, PHASE
-  whiteFiles, blackFiles = [[] for _ in range(10)], [[] for _ in range(10)]
+  # Count in each file
+  whiteFiles, blackFiles = [0] * 10, [0] * 10
+  whitePawns, blackPawns = [], []
 
   # PST + piece value
   for square in LEGAL_SQUARES:
     piece = board[square]
-    if piece == 1: whiteFiles[square % 10].append(square)
-    elif piece == -1: blackFiles[square % 10].append(square)
+    if piece == 1:
+      whiteFiles[square % 10] += 1
+      whitePawns.append(square)
+    elif piece == -1:
+      blackFiles[square % 10] += 1
+      blackPawns.append(square)
     if 0 < piece < 7:
       piece -= 1
       midgame += whiteMG[piece][square]
@@ -451,35 +474,34 @@ def evaluate(board, dir, castlingRights, WKSquare = None, BKSquare = None):
   doubledMG, doubledEG = int(10 * MGWeight), int(18 * EGWeight)
   isolatedMG, isolatedEG = int(12 * MGWeight), int(18 * EGWeight)
   passedEG, passedMG = 0.4 * MGWeight, 1.4 * EGWeight
-  for color in (0, 1):
-    side = 2 * color - 1
-    ownFiles, enemyFiles = (whiteFiles, blackFiles)[::side]
-    for col in range(1, 9):
-      colPawns = ownFiles[col]
-      if not colPawns: continue
+  passedBase = int(10 * (passedMG + passedEG))
+  passedScale = int(4 * (passedMG + passedEG))
+  
+  for col in range(1, 9):
+    whiteCount = whiteFiles[col]
+    if whiteCount > 1:
+      midgame -= (whiteCount - 1) * (doubledMG + doubledEG)
+    if whiteCount > 0 and not (whiteFiles[col - 1] or whiteFiles[col + 1]):
+      midgame -= isolatedMG + isolatedEG
 
-      # Doubled pawns
-      pawnCount = len(colPawns)
-      if pawnCount > 1: midgame -= side * (pawnCount - 1) * (doubledMG + doubledEG)
+    blackCount = blackFiles[col]
+    if blackCount > 1:
+      midgame += (blackCount - 1) * (doubledMG + doubledEG)
+    if blackCount > 0 and not (blackFiles[col - 1] or blackFiles[col + 1]):
+      midgame += isolatedMG + isolatedEG
 
-      # Isolated pawns
-      if not (ownFiles[col - 1] or ownFiles[col + 1]): midgame -= side * (isolatedMG + isolatedEG)
-
-      # Passed pawns
-      for square in colPawns:
-        passed = True
-        row = square // 10
-        for checkCol in (col - 1, col, col + 1):
-          for enemySquare in enemyFiles[checkCol]:
-            enemyRow = enemySquare // 10
-            if side * enemyRow < side * row:
-              passed = False
-              break
-          if not passed: break
-
-        if passed:
-          advancement = max(0, (8 - row) if color else (row - 3))
-          midgame += int(side * (10 + advancement ** 2 * 4) * (passedMG + passedEG))
+  # Passed pawns
+  for ownPawns, enemyPawns, side, stepSign, isWhite in ((whitePawns, blackPawns, 1, -1, True), (blackPawns, whitePawns, -1, 1, False)):
+    for square in ownPawns:
+      row, col = square // 10, square % 10
+      isPassed = True
+      for enemySquare in enemyPawns:
+        if abs((enemySquare % 10) - col) <= 1 and ((enemySquare // 10) - row) * stepSign > 0:
+          isPassed = False
+          break
+      if isPassed:
+        advancement = max(0, (8 - row) if isWhite else (row - 3))
+        midgame += side * (passedBase + advancement ** 2 * passedScale)
 
   if phase > 14:
     # Castling rights lost?
@@ -502,12 +524,18 @@ def evaluate(board, dir, castlingRights, WKSquare = None, BKSquare = None):
       for square in BQ_SHIELD:
         if board[square] != -1: midgame += 12
 
-  # Development?
-  if phase > 16:
-    for square in WM_HOME:
-      if board[square] in (2, 3): midgame -= 15
-    for square in BM_HOME:
-      if board[square] in (-2, -3): midgame += 15
+    # Central pawn bonus
+    centerSquares = (64, 65, 54, 55)
+    for square in centerSquares:
+      if board[square] == 1: midgame += 15
+      elif board[square] == -1: midgame -= 15
+
+    # Developed minor-piece bonus 
+    for square in LEGAL_SQUARES:
+      piece = board[square]
+      if piece in (2, 3) and square not in WM_HOME: midgame += 12
+      elif piece in (-2, -3) and square not in BM_HOME: midgame -= 12
+    
 
   MGPhase = 24 if phase > 24 else phase
   EGPhase = 24 - MGPhase
@@ -570,4 +598,55 @@ def benchmark(board, castlingRights, enPassant, WKSquare, BKSquare, turn=True):
   )
   print(f"move={move} ({move_str}) | time={dt:.2f} ms")
 
+def warmUpTables(games=10, maxPlies=40, depth=4, saveEveryGame=True):
+  global castlingRights, chessboard, enPassant
+  startBoard = chessboard[:]
+  startCR = castlingRights[:]
+  startEP = enPassant
+
+  for gameIdx in range(games):
+    board = startBoard[:]
+    CR = startCR[:]
+    EP = startEP
+    turn = True
+    WKSquare = board.index(6)
+    BKSquare = board.index(-6)
+    zHash = computeHash(board, turn, CR, EP)
+
+    for _ in range(maxPlies):
+      dir = 2 * turn - 1
+      kingLocation = WKSquare if turn else BKSquare
+      inCheck = isAttacked(kingLocation, board, -dir)
+
+      # Stop early on checkmate or stalemate
+      hasAnyMove = False
+      for square in LEGAL_SQUARES:
+        if board[square] * dir > 0 and moveGen(square, board, CR, EP, kingLocation, inCheck):
+          hasAnyMove = True
+          break
+      if not hasAnyMove: break
+
+      move = findBestMove(board[:], CR[:], EP, turn, zHash, WKSquare, BKSquare, depth = depth)
+      if move is None: break
+
+      squareFrom, squareTo = move
+      piece = board[squareFrom] * dir
+      rawCapture = board[squareTo % 1000]
+      captureType = rawCapture * dir
+
+      zHash = newHash(board, CR, EP, turn, zHash, squareFrom, squareTo, WKSquare, BKSquare)
+      movePiece(squareFrom, squareTo, board)
+      EP, WKSquare, BKSquare, CR = updateNewVar(piece, captureType, squareFrom, squareTo, turn, CR, WKSquare, BKSquare)
+      turn = not turn
+
+    if saveEveryGame:
+      saveTT()
+      saveQT()
+    print(f"Game {gameIdx + 1}/{games} | TT={len(TRANS_TABLE)} QT={len(Q_TABLE)}")
+
+  if not saveEveryGame:
+    saveTT()
+    saveQT()
+
+warmUpTables(10, 40, 5)
 demo()

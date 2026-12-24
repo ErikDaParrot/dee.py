@@ -186,11 +186,11 @@ WK_HOME, BK_HOME = (95, 96, 85, 86), (25, 26, 35, 36)
 WM_HOME, BM_HOME = (92, 93, 97, 98), (22, 23, 27, 28)
 
 TT_FILE = "transpos.pkl"
-TT_MAX_ENTRIES = 50_000
+TT_MAX_ENTRIES = 100_000
 TRANS_TABLE = OrderedDict()
 
 QT_FILE = "quiescence.pkl"
-QT_MAX_ENTRIES = 50_000
+QT_MAX_ENTRIES = 100_000
 Q_TABLE = OrderedDict()
 
 def saveTT(transTable=TRANS_TABLE, file=TT_FILE, maxEntries=TT_MAX_ENTRIES):
