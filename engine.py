@@ -342,6 +342,15 @@ def quiescence(board, castlingRights, enPassant, turn, transHash = None, WKSquar
 
   if transHash is None: transHash = computeHash(board, turn, castlingRights, enPassant)
 
+  qEntry = getQT(transHash)
+  if qEntry is not None:
+    qDepth, qScore, qFlag = qEntry
+    if qDepth >= depth:
+      if qFlag == "E": return qScore
+      if qFlag == "L" and qScore > alpha: alpha = qScore
+      elif qFlag == "U" and qScore < beta: beta = qScore
+      if alpha >= beta: return qScore
+
   if not inCheck:
     if depth <= 0:
       putQT(transHash, depth, standPat, "E")
