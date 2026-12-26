@@ -156,13 +156,11 @@ def allMoves(turn, board, castlingRights, enPassant, WKSquare = None, BKSquare =
         rawCapture = board[dest % 1000]
         capture = -rawCapture * dir
         score = pieceVal
-        if capture > 0:
-          score = 5000 + WEIGHTS[capture] * 1000 - pieceVal
+        if capture > 0: score = 5000 + WEIGHTS[capture] * 1000 - pieceVal
 
         # Boost checks
         movePiece(square, dest, board)
-        if isAttacked(oppKing, board, dir):
-          score += 3000
+        if isAttacked(oppKing, board, dir): score += 3000
         undoMove(square, dest, rawCapture, board)
 
         moveAppend((score, (square, dest)))
@@ -242,15 +240,11 @@ def computeHash(board, turn, castlingRights, enPassant):
   hash = 0
   for square in LEGAL_SQUARES:
     piece = board[square]
-    if 0 < abs(piece) < 7:
-      hash ^= Z_PIECES[square][piece + 6]
-  if turn:
-    hash ^= Z_SIDE
+    if 0 < abs(piece) < 7: hash ^= Z_PIECES[square][piece + 6]
+  if turn: hash ^= Z_SIDE
   for i in range(4):
-    if castlingRights[i]:
-      hash ^= Z_CASTLING[i]
-  if enPassant:
-    hash ^= Z_EP[enPassant]
+    if castlingRights[i]: hash ^= Z_CASTLING[i]
+  if enPassant: hash ^= Z_EP[enPassant]
   return hash
 
 def newHash(board, castlingRights, enPassant, turn, zHash, squareFrom, squareTo, WKSquare = None, BKSquare = None):
@@ -295,7 +289,7 @@ def newHash(board, castlingRights, enPassant, turn, zHash, squareFrom, squareTo,
 
   return zHash
 
-def findBestMove(board, castlingRights, enPassant, turn, zHash = None, WKSquare = None, BKSquare = None, depth = DEPTH, alpha = -1e9, beta = 1e9, root = True):
+def findBestMove(board, castlingRights, enPassant, turn, zHash = None, WKSquare = None, BKSquare = None, depth = DEPTH, alpha = -1e9, beta = 1e9, root = True, halfMoveClock = 0, repetition = None):
   dir = 2 * turn - 1
   if depth == 0: return quiescence(board, castlingRights, enPassant, turn, zHash, WKSquare, BKSquare, alpha, beta, min(DEPTH, 4))
 
@@ -304,6 +298,9 @@ def findBestMove(board, castlingRights, enPassant, turn, zHash = None, WKSquare 
   transHash = computeHash(board, turn, castlingRights, enPassant) if zHash is None else zHash
   transEntry = getTT(transHash)
   transMove = None
+
+  if repetition is None: repetition = [transHash]
+  if not root and (halfMoveClock >= 100 or repetition.count(transHash) >= 2): return 0
 
   if transEntry is not None:
     transDepth, transScore, transFlag, transMove = transEntry
@@ -326,12 +323,13 @@ def findBestMove(board, castlingRights, enPassant, turn, zHash = None, WKSquare 
     piece = board[squareFrom] * dir
     capture = board[squareTo % 1000]
     captureType = capture * dir
+    newHalfMove = 0 if (piece == 1 or capture) else halfMoveClock + 1
 
     newEP, newWK, newBK, newCR = updateNewVar(piece, captureType, squareFrom, squareTo, turn, castlingRights, WKSquare, BKSquare)
     newZHash = newHash(board, castlingRights, enPassant, turn, transHash, squareFrom, squareTo, WKSquare, BKSquare)
     
     movePiece(squareFrom, squareTo, board)
-    value = -findBestMove(board, newCR, newEP, oppTurn, newZHash, newWK, newBK, depth - 1, -beta, -alpha, False)
+    value = -findBestMove(board, newCR, newEP, oppTurn, newZHash, newWK, newBK, depth - 1, -beta, -alpha, False, newHalfMove, repetition + [newZHash])
     undoMove(squareFrom, squareTo, capture, board)
     
     if value > best: best, bestMove = value, (squareFrom, squareTo)
@@ -535,6 +533,10 @@ def evaluate(board, dir, castlingRights, WKSquare = None, BKSquare = None):
       piece = board[square]
       if piece in (2, 3) and square not in WM_HOME: midgame += 12
       elif piece in (-2, -3) and square not in BM_HOME: midgame -= 12
+
+    # Penalize blocking central pawns
+    if (board[84] == 1 and board[74] != 0) or (board[85] == 1 and board[75] != 0): midgame -= 30
+    if (board[34] == -1 and board[44] != 0) or (board[35] == -1 and board[45] != 0): midgame += 30
     
 
   MGPhase = 24 if phase > 24 else phase
@@ -546,10 +548,25 @@ def demo():
   global castlingRights, chessboard, enPassant
   turn = True # white to play
   WKSquare, BKSquare = chessboard.index(6), chessboard.index(-6)
+  halfMoveClock = 0
+  repetition = [computeHash(chessboard, turn, castlingRights, enPassant)]
   moves = " "
   while moves:
-    benchmark(chessboard, castlingRights, enPassant, WKSquare, BKSquare, turn)
+    zHash = computeHash(chessboard, turn, castlingRights, enPassant)
+    
+    t0 = time.perf_counter()
+    move = findBestMove(chessboard[:], castlingRights[:], enPassant, turn, zHash, WKSquare, BKSquare, DEPTH, -1e9, 1e9, True, halfMoveClock, repetition[:])
+    dt = (time.perf_counter() - t0) * 1000
+    move_str = f"{algebraic(move[0])}{algebraic(move[1])}" if move else "None"
+    print(f"move={move} ({move_str}) | time={dt:.2f} ms")
+    
     printBoard(chessboard)
+    if halfMoveClock >= 100:
+      print("Draw by 50-move rule.")
+      break
+    if repetition.count(zHash) >= 3:
+      print("Draw by threefold repetition.")
+      break
     moves = input().upper().split()
     for move in moves:
       squareFrom = algebraic(move[:2])
@@ -560,10 +577,12 @@ def demo():
       kingLocation = WKSquare if turn else BKSquare
       legalMoves = moveGen(squareFrom, chessboard, castlingRights, enPassant, kingLocation)
       if piece > 0 and squareTo in legalMoves:
+        halfMoveClock = 0 if (piece == 1 or capture) else halfMoveClock + 1
         enPassant = 0
         movePiece(squareFrom, squareTo, chessboard)
         enPassant, WKSquare, BKSquare, castlingRights = updateNewVar(piece, capture, squareFrom, squareTo, turn, castlingRights, WKSquare, BKSquare)
         turn = not turn
+        repetition.append(computeHash(chessboard, turn, castlingRights, enPassant))
 
   saveTT()
   saveQT()
@@ -589,15 +608,6 @@ def demo():
 #   elapsedMs = (time.perf_counter() - startTime) * 1000.0
 #   return bestMove, completedDepth, elapsedMs
 
-def benchmark(board, castlingRights, enPassant, WKSquare, BKSquare, turn=True):
-  t0 = time.perf_counter()
-  move = findBestMove(board[:], castlingRights[:], enPassant, turn, None, WKSquare, BKSquare)
-  dt = (time.perf_counter() - t0) * 1000
-  move_str = (
-    f"{algebraic(move[0])}{algebraic(move[1])}" if move else "None"
-  )
-  print(f"move={move} ({move_str}) | time={dt:.2f} ms")
-
 def warmUpTables(games=10, maxPlies=40, depth=4, saveEveryGame=True):
   global castlingRights, chessboard, enPassant
   startBoard = chessboard[:]
@@ -609,9 +619,10 @@ def warmUpTables(games=10, maxPlies=40, depth=4, saveEveryGame=True):
     CR = startCR[:]
     EP = startEP
     turn = True
-    WKSquare = board.index(6)
-    BKSquare = board.index(-6)
+    WKSquare, BKSquare = board.index(6), board.index(-6)
     zHash = computeHash(board, turn, CR, EP)
+    halfMoveClock = 0
+    repetition = [zHash]
 
     for _ in range(maxPlies):
       dir = 2 * turn - 1
@@ -626,27 +637,32 @@ def warmUpTables(games=10, maxPlies=40, depth=4, saveEveryGame=True):
           break
       if not hasAnyMove: break
 
-      move = findBestMove(board[:], CR[:], EP, turn, zHash, WKSquare, BKSquare, depth = depth)
+      if repetition.count(zHash) >= 3: break
+
+      move = findBestMove(board[:], CR[:], EP, turn, zHash, WKSquare, BKSquare, depth, -1e9, 1e9, True, halfMoveClock, repetition)
       if move is None: break
 
       squareFrom, squareTo = move
       piece = board[squareFrom] * dir
-      rawCapture = board[squareTo % 1000]
-      captureType = rawCapture * dir
+      captureType = board[squareTo % 1000] * dir
+
+      halfMoveClock = 0 if (piece == 1 or captureType) else halfMoveClock + 1
 
       zHash = newHash(board, CR, EP, turn, zHash, squareFrom, squareTo, WKSquare, BKSquare)
       movePiece(squareFrom, squareTo, board)
       EP, WKSquare, BKSquare, CR = updateNewVar(piece, captureType, squareFrom, squareTo, turn, CR, WKSquare, BKSquare)
       turn = not turn
+      repetition.append(computeHash(board, turn, CR, EP))
 
     if saveEveryGame:
       saveTT()
       saveQT()
     print(f"Game {gameIdx + 1}/{games} | TT={len(TRANS_TABLE)} QT={len(Q_TABLE)}")
+    printBoard(board)
 
   if not saveEveryGame:
     saveTT()
     saveQT()
 
-warmUpTables(10, 40, 5)
+# warmUpTables(10, 40, 5)
 demo()
