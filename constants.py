@@ -2,6 +2,114 @@ import random
 from collections import OrderedDict
 import pickle
 
+TT_FILE = "transpos.pkl"
+TT_MAX_ENTRIES = 150_000
+TRANS_TABLE = OrderedDict()
+
+QT_FILE = "quiescence.pkl"
+QT_MAX_ENTRIES = 150_000
+Q_TABLE = OrderedDict()
+
+def buildTables(PSTList, baseValues):
+  whiteTables = [[0] * 120 for _ in range(7)]
+  blackTables = [[0] * 120 for _ in range(7)]
+  for piece in range(6):
+    table = PSTList[piece]
+    value = baseValues[piece]
+    for row in range(8):      # r=0 is rank 8 (mailbox row 20), r=7 is rank 1 (mailbox row 90)
+      for col in range(8):    # c=0 is file a (+1), c=7 is file h (+8)
+        square = (row + 2) * 10 + (col + 1)
+        whiteTables[piece][square] = value + table[row * 8 + col]
+        blackTables[piece][square] = value + table[(7 - row) * 8 + col]
+  return whiteTables, blackTables
+
+def saveTT(transTable=TRANS_TABLE, file=TT_FILE, maxEntries=TT_MAX_ENTRIES):
+  items = list(transTable.items())[-maxEntries:]
+  with open(file, "wb") as f:
+    pickle.dump(items, f, protocol=pickle.HIGHEST_PROTOCOL)
+
+def loadTT(transTable=TRANS_TABLE, file=TT_FILE, maxEntries=TT_MAX_ENTRIES):
+  try:
+    with open(file, "rb") as f:
+      items = pickle.load(f)
+      assert type(items) is list
+  except:
+    return
+  transTable.clear()
+  for key, entry in items[-maxEntries:]:
+    transTable[key] = entry
+
+def getTT(key, transTable=TRANS_TABLE):
+  entry = transTable.get(key)
+  if entry is not None:
+    transTable.move_to_end(key)
+  return entry
+  
+def putTT(key, depth, score, flag, bestMove, transTable=TRANS_TABLE, maxEntries=TT_MAX_ENTRIES):
+  existing = transTable.get(key)
+  if existing is not None:
+    exDepth, _, _, exMove = existing
+    if exDepth > depth and flag != "E":
+      transTable.move_to_end(key)
+      return
+    if bestMove is None:
+      bestMove = exMove
+
+  transTable[key] = (depth, score, flag, bestMove)
+  transTable.move_to_end(key)
+
+  while len(transTable) > maxEntries:
+    transTable.popitem(last=False)
+
+def saveQT(qTable=Q_TABLE, file=QT_FILE, maxEntries=QT_MAX_ENTRIES):
+  items = list(qTable.items())[-maxEntries:]
+  with open(file, "wb") as f:
+    pickle.dump(items, f, protocol=pickle.HIGHEST_PROTOCOL)
+
+def loadQT(qTable=Q_TABLE, file=QT_FILE, maxEntries=QT_MAX_ENTRIES):
+  try:
+    with open(file, "rb") as f:
+      items = pickle.load(f)
+      assert type(items) is list
+  except:
+    return
+  qTable.clear()
+  for key, entry in items[-maxEntries:]:
+    qTable[key] = entry
+
+def getQT(key, qTable=Q_TABLE):
+  entry = qTable.get(key)
+  if entry is not None:
+    qTable.move_to_end(key)
+  return entry
+  
+def putQT(key, depth, score, flag, qTable=Q_TABLE, maxEntries=QT_MAX_ENTRIES):
+  existing = qTable.get(key)
+  if existing is not None:
+    exDepth, _, _ = existing
+    if exDepth > depth and flag != "E":
+      qTable.move_to_end(key)
+      return
+
+  qTable[key] = (depth, score, flag)
+  qTable.move_to_end(key)
+
+  while len(qTable) > maxEntries:
+    qTable.popitem(last=False)
+
+def printBoard(board):
+  board = ['-PNBRQK~@kqrbnp'[piece] for piece in board]
+  for row in range(20, 100, 10): print(' '.join(board[row + 1:row + 9]))
+
+def highlightMove(squares, board):
+  newBoard = board[:]
+  for square in squares: newBoard[square] = 8
+  return newBoard
+
+def algebraic(square):
+  if type(square) is int: return ' abcdefgh'[square % 10] + str(10 - square // 10)
+  else: return ord(square[0]) + 36 - int(square[1]) * 10
+
 IN_BOARD = lambda x: 21 <= x <= 98 and 1 <= (x % 10) <= 8
 
 KNIGHT_MOVES = [
@@ -15,7 +123,7 @@ KING_MOVES = [
 ]
 
 WEIGHTS = (0, 100, 320, 330, 500, 900, 0, 0)
-DEPTH = 5
+DEPTH = 8
 
 LEGAL_SQUARES = (
   21, 22, 23, 24, 25, 26, 27, 28,
@@ -164,20 +272,6 @@ EG_PST = [
   ]
 ]
 
-
-def buildTables(PSTList, baseValues):
-  whiteTables = [[0] * 120 for _ in range(7)]
-  blackTables = [[0] * 120 for _ in range(7)]
-  for piece in range(6):
-    table = PSTList[piece]
-    value = baseValues[piece]
-    for row in range(8):      # r=0 is rank 8 (mailbox row 20), r=7 is rank 1 (mailbox row 90)
-      for col in range(8):    # c=0 is file a (+1), c=7 is file h (+8)
-        square = (row + 2) * 10 + (col + 1)
-        whiteTables[piece][square] = value + table[row * 8 + col]
-        blackTables[piece][square] = value + table[(7 - row) * 8 + col]
-  return whiteTables, blackTables
-
 WHITE_MG, BLACK_MG = buildTables(MG_PST, MG_VALUE)
 WHITE_EG, BLACK_EG = buildTables(EG_PST, EG_VALUE)
 WK_SHIELD, WQ_SHIELD = (86, 87, 88), (82, 83, 84)
@@ -185,100 +279,8 @@ BK_SHIELD, BQ_SHIELD = (36, 37, 38), (32, 33, 34)
 WK_HOME, BK_HOME = (95, 96, 85, 86), (25, 26, 35, 36)
 WM_HOME, BM_HOME = (92, 93, 97, 98), (22, 23, 27, 28)
 
-TT_FILE = "transpos.pkl"
-TT_MAX_ENTRIES = 100_000
-TRANS_TABLE = OrderedDict()
-
-QT_FILE = "quiescence.pkl"
-QT_MAX_ENTRIES = 100_000
-Q_TABLE = OrderedDict()
-
-def saveTT(transTable=TRANS_TABLE, file=TT_FILE, maxEntries=TT_MAX_ENTRIES):
-  items = list(transTable.items())[-maxEntries:]
-  with open(file, "wb") as f:
-    pickle.dump(items, f, protocol=pickle.HIGHEST_PROTOCOL)
-
-def loadTT(transTable=TRANS_TABLE, file=TT_FILE, maxEntries=TT_MAX_ENTRIES):
-  try:
-    with open(file, "rb") as f:
-      items = pickle.load(f)
-      assert type(items) is list
-  except:
-    return
-  transTable.clear()
-  for key, entry in items[-maxEntries:]:
-    transTable[key] = entry
-
-def getTT(key, transTable=TRANS_TABLE):
-  entry = transTable.get(key)
-  if entry is not None:
-    transTable.move_to_end(key)
-  return entry
-  
-def putTT(key, depth, score, flag, bestMove, transTable=TRANS_TABLE, maxEntries=TT_MAX_ENTRIES):
-  existing = transTable.get(key)
-  if existing is not None:
-    exDepth, _, _, exMove = existing
-    if exDepth > depth and flag != "E":
-      transTable.move_to_end(key)
-      return
-    if bestMove is None:
-      bestMove = exMove
-
-  transTable[key] = (depth, score, flag, bestMove)
-  transTable.move_to_end(key)
-
-  while len(transTable) > maxEntries:
-    transTable.popitem(last=False)
-
-def saveQT(qTable=Q_TABLE, file=QT_FILE, maxEntries=QT_MAX_ENTRIES):
-  items = list(qTable.items())[-maxEntries:]
-  with open(file, "wb") as f:
-    pickle.dump(items, f, protocol=pickle.HIGHEST_PROTOCOL)
-
-def loadQT(qTable=Q_TABLE, file=QT_FILE, maxEntries=QT_MAX_ENTRIES):
-  try:
-    with open(file, "rb") as f:
-      items = pickle.load(f)
-      assert type(items) is list
-  except:
-    return
-  qTable.clear()
-  for key, entry in items[-maxEntries:]:
-    qTable[key] = entry
-
-def getQT(key, qTable=Q_TABLE):
-  entry = qTable.get(key)
-  if entry is not None:
-    qTable.move_to_end(key)
-  return entry
-  
-def putQT(key, depth, score, flag, qTable=Q_TABLE, maxEntries=QT_MAX_ENTRIES):
-  existing = qTable.get(key)
-  if existing is not None:
-    exDepth, _, _ = existing
-    if exDepth > depth and flag != "E":
-      qTable.move_to_end(key)
-      return
-
-  qTable[key] = (depth, score, flag)
-  qTable.move_to_end(key)
-
-  while len(qTable) > maxEntries:
-    qTable.popitem(last=False)
+MAX_PLY = 64
+killerMoves = [[None, None] for _ in range(MAX_PLY)]
 
 loadTT()
 loadQT()
-
-def printBoard(board):
-  board = ['-PNBRQK~@kqrbnp'[piece] for piece in board]
-  for row in range(20, 100, 10): print(' '.join(board[row + 1:row + 9]))
-
-def highlightMove(squares, board):
-  newBoard = board[:]
-  for square in squares: newBoard[square] = 8
-  return newBoard
-
-def algebraic(square):
-  if type(square) is int: return ' abcdefgh'[square % 10] + str(10 - square // 10)
-  else: return ord(square[0]) + 36 - int(square[1]) * 10
